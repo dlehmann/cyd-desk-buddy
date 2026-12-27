@@ -1,0 +1,17 @@
+[Unit]
+Description=Send PC status to the CYD display
+# Skips the start at login if the display is not connected.
+ConditionPathExists=/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0
+
+[Service]
+Environment="CYD_OPTIONS=--disk System=/"
+# Your own CYD_OPTIONS, see README.md
+EnvironmentFile=-%h/.config/cyd-pc-status.conf
+# Signals that arrive before the program is ready should not end it.
+ExecStart=/usr/bin/env --ignore-signal=USR1 --ignore-signal=USR2 --ignore-signal=RTMIN+1 %h/.local/bin/cyd-pc-status --exit-on-unplug $CYD_OPTIONS
+Restart=on-failure
+RestartSec=3
+
+[Install]
+# The device unit exists while the display is plugged in and starts this service.
+WantedBy=default.target dev-serial-by\x2did-usb\x2d1a86_USB_Serial\x2dif00\x2dport0.device
