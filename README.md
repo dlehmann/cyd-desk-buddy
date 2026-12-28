@@ -176,7 +176,7 @@ blender --background --factory-startup --python case/render_case.py  # Pictures 
   shown and stored in `~/.local/state/cyd-pc-status/stopwatch.json`.
 - The timer has fixed durations of 1, 2, 3, 5, 10, 15, 30 and 60 minutes. While its page is shown, the shortcut or a
   tap on the time starts it with the last duration. Pressing again within 2.5 seconds selects the next duration,
-  later it pauses and continues. Holding the shortcut resets it. A tap on a duration starts it directly.
+  later it resets the timer. Holding the shortcut always resets it. A tap on a duration starts it directly.
 - When the time is up, the display opens the page of the timer, beeps and blinks for 5 seconds, and then shows how long
   ago that was until it is confirmed with the shortcut or a tap. The sound needs a small speaker at the speaker
   connector of the board. The timer is stored in `~/.local/state/cyd-pc-status/countdown.json`.

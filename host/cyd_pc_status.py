@@ -554,14 +554,12 @@ class Countdown:
         self.path = Path(state) / "cyd-pc-status" / "countdown.json"
         self.minutes = 3
         self.end = None      # Time of the alarm while running
-        self.left = None     # Seconds left while paused
         self.started = None  # Time of the start while the duration can still be changed
         try:
             data = json.loads(self.path.read_text())
             if data["minutes"] in self.MINUTES:
                 self.minutes = data["minutes"]
                 self.end = float(data["end"]) if data["end"] else None
-                self.left = float(data["left"]) if data["left"] else None
             if self.end is not None and time.time() > self.end + self.FORGET:
                 self.end = None
         except FileNotFoundError:
@@ -576,38 +574,32 @@ class Countdown:
         return self.CHOOSING - (now - self.started)
 
     def toggle(self, now):
-        """Starts, selects the next duration, pauses, continues or confirms the alarm. Returns True if running."""
-        if self.end is not None and now >= self.end:
-            self.reset()
-        elif self.end is not None and self.choosing(now):
+        """Starts, selects the next duration, resets or confirms the alarm. Returns True if running."""
+        if self.end is None:
+            self.begin(self.minutes, now)
+        elif now < self.end and self.choosing(now):
             following = (self.MINUTES.index(self.minutes) + 1) % len(self.MINUTES)
             self.begin(self.MINUTES[following], now)
-        elif self.end is not None:
-            self.left, self.end = self.end - now, None
-            self._save()
-        elif self.left is not None:
-            self.end, self.left, self.started = now + self.left, None, None
-            self._save()
         else:
-            self.begin(self.minutes, now)
+            self.reset()
         return self.end is not None
 
     def begin(self, minutes, now, choosing=True):
         self.minutes = minutes
-        self.end, self.left = now + minutes * 60, None
+        self.end = now + minutes * 60
         self.started = now if choosing else None
         self._save()
 
     def reset(self):
         """Back to the full duration."""
-        self.end = self.left = self.started = None
+        self.end = self.started = None
         self._save()
 
     def _save(self):
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             new = self.path.with_suffix(".tmp")
-            new.write_text(json.dumps({"minutes": self.minutes, "end": self.end, "left": self.left}))
+            new.write_text(json.dumps({"minutes": self.minutes, "end": self.end}))
             new.replace(self.path)
         except OSError as e:
             print(f"{self.path}: {e}", file=sys.stderr, flush=True)
@@ -620,10 +612,7 @@ class Countdown:
 
         Times are in milliseconds. The time left is negative after the alarm.
         """
-        if self.end is not None:
-            left = self.end - now
-        else:
-            left = self.minutes * 60 if self.left is None else self.left
+        left = self.minutes * 60 if self.end is None else self.end - now
         end = time.strftime("%H:%M", time.localtime(self.end)) if self.end is not None else ""
         return [self.end is not None, int(left * 1000), int(self.choosing(now) * 1000),
                 self.MINUTES.index(self.minutes), end, self.MINUTES]
