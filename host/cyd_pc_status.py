@@ -753,13 +753,23 @@ class KdeKey:
     COMPONENT, ACTION = "cyd-pc-status", "stopwatch"
     KEY = 0x05000071
     HOLD = 0.8  # Seconds
+    RETRY = 5   # Seconds between attempts to register the key
 
     def __init__(self):
         self.pressed = None         # Time at which the key went down
         self.target = None          # What the pressed key controls
         self.reports_release = False
         self.monitor, self.buffer = None, b""
+        self.next_attempt = 0.0
+        self.error = None           # Last reported error
+        self.connect()
+
+    def connect(self):
+        """Registers the key if necessary. At login, KDE may not be ready until some time after this program."""
+        if self.monitor or time.monotonic() < self.next_attempt:
+            return
         self._listen()
+        self.next_attempt = time.monotonic() + self.RETRY
 
     def _listen(self):
         def call(method, *args):
@@ -774,8 +784,13 @@ class KdeKey:
             self.monitor = subprocess.Popen(["busctl", "--user", "--json=short", "monitor",
                                              f"--match=type='signal',path='{path}'"],
                                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            self.buffer = b""
+            self.error = None
+            print("KDE shortcut: registered", flush=True)
         except (OSError, ValueError, LookupError, subprocess.SubprocessError) as e:
-            print(f"KDE shortcut: {e}", file=sys.stderr, flush=True)
+            if str(e) != self.error:  # Do not repeat it with every attempt.
+                self.error = str(e)
+                print(f"KDE shortcut: {e}", file=sys.stderr, flush=True)
 
     def fileno(self):
         return self.monitor.stdout.fileno()
@@ -937,6 +952,8 @@ def main():
                 cover.resend()
                 cpu.sample()  # Start a new measuring interval.
                 network.sample()
+            if key:
+                key.connect()
             try:
                 handle_requests(display, cover, processes, gpu_processes, stopwatch, countdown, signals, key, 1)
             except (OSError, termios.error):
