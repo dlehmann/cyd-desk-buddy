@@ -147,6 +147,11 @@ def main():
         if e.name.startswith("Screw"):
             e.matrix_world = Matrix.Translation((-32, 10, -38)) @ e.matrix_world
     shot("exploded", (-300, -270, 170), (0, 5, 4), 60)
+    # Inside of the rear half with the place for the speaker
+    for o in (*parts, *extra):
+        o.hide_render = o != rear
+    rear.matrix_world = Matrix()
+    shot("speaker", (-60, -190, 90), (0, c.DEPTH, -2), 70)
 
 
 main()

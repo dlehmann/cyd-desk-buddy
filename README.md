@@ -130,6 +130,18 @@ oriented for printing without support. The long holes and small ledges are bridg
 4. Hook the lip over the front edge of the monitor and press the leg against the back. Felt or thin foam on
    lip and foot protects the monitor. Snap the cable into the channel of the leg.
 
+### Speaker
+
+![Place for the speaker](case/images/speaker.png)
+
+The rear half has room for a round speaker for the alarm of the timer: 8 ohm, 20 mm wide and up to 4.5 mm thick, with a
+2-pin 1.25 mm plug for the connector `SPEAK`. A ring marks its place behind the small sound holes.
+
+1. Put thin double-sided tape on the rim of the speaker only, so that the membrane can move.
+2. Insulate its back with tape. There are 1.9 mm to the board, and the metal must not touch it.
+3. Glue it into the ring with the membrane towards the holes. The gaps in the ring are for the cable and the tab.
+4. Unplug USB before you connect the speaker. Neither wire may touch ground.
+
 The display may stand up to 4 mm above the board, with 0.5 mm to spare. Change `DISPLAY_H` if yours is higher. All
 dimensions are at the top of `case/build_case.py`:
 

@@ -34,6 +34,15 @@ DEPTH = BOARD_BACK + BEHIND + BACK
 SPLIT = BOARD_BACK + 1.6   # Where the halves meet, in the middle of the USB opening
 LAP, LAP_WALL, GAP = 1.6, 1.1, 0.2
 
+# --- Optional speaker, glued to the inside of the back: 20 mm wide, up to 4.5 mm thick ---
+SPEAKER_X, SPEAKER_Z = 16.0, 6.0        # Free of tall parts and close to the connector
+SPEAKER_D, SPEAKER_T = 20.2, 4.5        # Largest size within the tolerances
+RING_D, RING_WALL, RING_H = 20.8, 1.0, 1.2
+RING_NOTCH = 6.0           # Gaps in the ring for the cable (top) and the tab (bottom)
+MEMBRANE_D, MEMBRANE_DEPTH = 17.0, 0.6  # Recess that lets the membrane move
+SOUND_HOLE, SOUND_PITCH = 1.8, 3.4
+VENTS = range(-28, -3, 8)  # X positions
+
 # --- Hinges: M3x16 screw with nut ---
 HINGE_R, HINGE_CLEAR = 4.6, 5.2
 TONGUE, LUG, SLOT = 9.2, 5.0, 9.6       # Widths along X
@@ -173,6 +182,23 @@ def build_front():
     return o
 
 
+def sound_holes():
+    """Hexagonal pattern of 19 holes through the back."""
+    rows = [(row, column) for row in range(-2, 3) for column in range(5 - abs(row))]
+    return [rod_y(SOUND_HOLE, DEPTH - BACK - 1, DEPTH + 1,
+                  SPEAKER_X + (column - (4 - abs(row)) / 2) * SOUND_PITCH,
+                  SPEAKER_Z + row * SOUND_PITCH * math.sqrt(3) / 2, 24) for row, column in rows]
+
+
+def speaker_ring():
+    """Low ring on the inside that shows where the speaker belongs and centres it."""
+    inside = DEPTH - BACK
+    x, z, r = SPEAKER_X, SPEAKER_Z, RING_D / 2 + RING_WALL
+    ring = rod_y(2 * r, inside - RING_H, inside + 0.5, x, z)
+    return cut(ring, rod_y(RING_D, inside - RING_H - 1, inside + 1, x, z),
+               box(x - RING_NOTCH / 2, x + RING_NOTCH / 2, inside - RING_H - 1, inside + 1, z - r - 1, z + r + 1))
+
+
 def build_rear():
     start = SPLIT + LAP + 0.15   # The small gap makes sure that the screws clamp the board
     o = slab([(start, 0), (DEPTH - CHAMFER, 0), (DEPTH, CHAMFER)], W, H, RADIUS)
@@ -182,6 +208,8 @@ def build_rear():
     # Posts are slim next to the board, where buttons and sockets are close.
     union(o, *[rod_y(6.0, BOARD_BACK, DEPTH - 1, x, z) for x, z in HOLES],
           *[rod_y(8.4, BOARD_BACK + 2.6, DEPTH - 1, x, z) for x, z in HOLES])
+    inside = DEPTH - BACK
+    union(o, speaker_ring())
     # Hinge tongue below the case
     y, z = CASE_AXIS.y, CASE_AXIS.z
     union(o, box(-TONGUE / 2, TONGUE / 2, start, DEPTH, z, -H / 2 + 1.5),
@@ -189,7 +217,8 @@ def build_rear():
     cut(o, usb_opening(), rod_x(M3, -10, 10, y, z),
         *[rod_y(M3, 0, DEPTH + 1, x, zz) for x, zz in HOLES],
         *[rod_y(M3_HEAD, BOARD_BACK + 3, DEPTH + 1, x, zz) for x, zz in HOLES],
-        *[slab([(DEPTH - BACK - 1, 0), (DEPTH + 1, 0)], 2.4, 20, 1.19, x, 6) for x in range(-20, 21, 8)])
+        *[slab([(DEPTH - BACK - 1, 0), (DEPTH + 1, 0)], 2.4, 20, 1.19, x, 6) for x in VENTS],
+        rod_y(MEMBRANE_D, inside - 0.5, inside + MEMBRANE_DEPTH, SPEAKER_X, SPEAKER_Z), *sound_holes())
     o.name = "Case rear"
     return o
 

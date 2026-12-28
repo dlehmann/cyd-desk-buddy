@@ -26,7 +26,7 @@ def board():
         "p1": c.box(37.4, 43, k, k + 3.6, 5, 15.3),
         "sd slot": c.box(-4.4, 11, k, k + 1.9, -25, -9.9),
         "cn1, p3": c.box(-34.5, -8, k, k + 3.6, -24.9, -19.5),
-        "speaker": c.box(9.9, 18.2, k, k + 3.6, 20.7, 26.0),
+        "speaker connector": c.box(9.9, 18.2, k, k + 3.6, 20.7, 26.0),
         "buttons": c.box(-36, -26.9, k, k + 2.1, 16.5, 22.7),
         "esp32": c.box(-43.7, -17.6, k, k + 3.2, -9.2, 9),
     }
@@ -100,6 +100,11 @@ def main():
     for name, solid in board().items():
         hits = {o.name: round(overlap(o, solid), 1) for o in (front, rear)}
         report(max(hits.values()) < 0.05, f"{name}: overlap with case {hits}")
+    inside = c.DEPTH - c.BACK
+    speaker = c.rod_y(c.SPEAKER_D, inside - c.SPEAKER_T, inside, c.SPEAKER_X, c.SPEAKER_Z)
+    hits = {name: round(overlap(speaker, o), 1) for name, o in {"case rear": rear, **board()}.items()}
+    report(max(hits.values()) < 0.05,
+           f"speaker: {inside - c.SPEAKER_T - c.BOARD_BACK:.1f} mm to the board, overlap {hits}")
     report(overlap(front, rear) < 0.05, "case halves do not overlap")
 
     def tilt_ok(t):
