@@ -76,6 +76,25 @@ struct Timer {
   uint32_t elapsed() const { return running ? base + (millis() - received) : base; }
 };
 
+constexpr int MAX_DURATIONS = 8;
+constexpr int32_t ALARM_MS = 5000;  // Sound and blinking
+
+struct Countdown {
+  bool running = false;             // Also after the alarm, until it is confirmed
+  int32_t base = 0;                 // Milliseconds left at the time of receipt, negative after the alarm
+  uint32_t received = 0;
+  uint32_t choosingFor = 0;         // Milliseconds in which another press selects the next duration
+  int selected = 0;
+  String end;                       // Time of day
+  int minutes[MAX_DURATIONS] = {};
+  int durationCount = 0;
+
+  int32_t left() const { return running ? base - (int32_t)(millis() - received) : base; }
+  int32_t total() const { return minutes[selected] * 60000; }
+  bool expired() const { return running && left() <= 0; }
+  bool choosing() const { return running && millis() - received < choosingFor; }
+};
+
 struct Clock {
   String time;                      // HH:MM, empty if not received yet
   int year = 2000, month = 1, day = 1;
@@ -83,7 +102,7 @@ struct Clock {
   String since;                     // Time or date of the boot
 };
 
-enum class Update { None, Values, Media, Timer, Clock, Programs, GpuPrograms };
+enum class Update { None, Values, Media, Timer, Countdown, Clock, Programs, GpuPrograms };
 
 struct Status {
   Load cpu, gpu;
@@ -96,6 +115,7 @@ struct Status {
   Programs cpuPrograms, ramPrograms, gpuPrograms, vramPrograms;
   float vramUsed = 0, vramTotal = 0;  // GiB, total is 0 if unknown
   Timer timer;
+  Countdown countdown;
   Clock clock;
   int brightness = 100;             // Percent
 

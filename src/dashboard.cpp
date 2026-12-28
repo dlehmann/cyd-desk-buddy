@@ -64,10 +64,10 @@ int text(const String& s, int x, int baseline, const lgfx::VLWfont& font, const 
   return tile->drawString(s, x, baseline);
 }
 
-void beginTile(bool wide = false) {
+void beginTile(bool wide = false, const Color& color = TILE) {
   tile = wide ? &wideTile : &normalTile;
   tileWidth = wide ? WIDE_W : TILE_W;
-  tile->fillScreen(tile->color888(TILE.r, TILE.g, TILE.b));
+  tile->fillScreen(tile->color888(color.r, color.g, color.b));
 }
 
 // Rounds the corners of whatever was drawn and shows the tile->
@@ -427,6 +427,71 @@ void drawRuns(const Timer& t) {
   showTile(0, 1);
 }
 
+constexpr int DURATION_X = 7, DURATION_Y = 31, DURATION_W = 70, DURATION_H = 34;
+constexpr int DURATION_STEP_X = 76, DURATION_STEP_Y = 39, DURATION_COLUMNS = 4;
+int32_t shownCountdown = 0;
+
+// Blinks for some seconds after the alarm and stays lit afterwards.
+bool isLit(const Countdown& c) { return c.expired() && (-c.left() >= ALARM_MS || -c.left() / 250 % 2 == 0); }
+
+// Whole seconds: the time left is rounded up, so that the alarm comes exactly at zero.
+int32_t shownSeconds(const Countdown& c) {
+  const int32_t left = c.left();
+  return c.expired() ? min(-left / 1000, (int32_t)3599) : (left + 999) / 1000;
+}
+
+// Changes whenever the time has to be drawn again.
+int32_t countdownView(const Countdown& c) {
+  return shownSeconds(c) * 8 + isLit(c) * 4 + c.expired() * 2 + c.choosing();
+}
+
+void drawCountdown(const Countdown& c) {
+  constexpr Color DARK{43, 22, 8};
+  shownCountdown = countdownView(c);
+  const bool expired = c.expired(), lit = isLit(c), choosing = c.choosing() && !expired;
+  const bool paused = !c.running && c.left() < c.total();
+  const Color color = lit ? DARK : expired || choosing ? UP : c.running ? GOOD : SOFT;
+  String hint = "Ctrl + Mute";
+  if (choosing) hint = "Press again: " + String(c.minutes[(c.selected + 1) % max(1, c.durationCount)]) + " min";
+  else if (c.running && !expired) hint = "ends " + c.end;
+  else if (paused) hint = "of " + String(c.minutes[c.selected]) + " min";
+
+  beginTile(true, lit ? UP : TILE);
+  dot(15, 16, 4, c.running ? color : INACTIVE);
+  text(expired ? "Time's up" : choosing ? "Started" : c.running ? "Running" : paused ? "Paused" : "Ready", 26, 21,
+       fontMedium, color);
+  text(hint, WIDE_W - 11, 21, fontSmall, lit ? DARK : MUTED, textdatum_t::baseline_right);
+  const Color& digits = lit ? DARK : TEXT;
+  const int width = text(formatTime(shownSeconds(c)), WIDE_W / 2 + (expired ? 18 : 0), 80, fontTimer, digits,
+                         textdatum_t::baseline_center);
+  if (expired) {  // The font has no plus sign.
+    const float x = WIDE_W / 2 + 18 - width / 2 - 22, y = 57;
+    segment(x - 11, y, x + 11, y, 5, digits);
+    segment(x, y - 11, x, y + 11, 5, digits);
+  } else {
+    const float left = 15, right = WIDE_W - 15, y = 99;
+    const float x = left + (right - left) * constrain((float)c.left() / max((int32_t)1, c.total()), 0.0f, 1.0f);
+    segment(left, y, right, y, 8, UP_DIM);
+    if (x > left) segment(left, y, x, y, 8, c.running ? UP : INACTIVE);
+  }
+  showTile(0, 0);
+}
+
+void drawDurations(const Countdown& c) {
+  beginTile(true);
+  text("Duration", 11, 21, fontMedium, UP);
+  text("minutes", WIDE_W - 11, 21, fontSmall, MUTED, textdatum_t::baseline_right);
+  for (int i = 0; i < c.durationCount; i++) {
+    const int x = DURATION_X + i % DURATION_COLUMNS * DURATION_STEP_X;
+    const int y = DURATION_Y + i / DURATION_COLUMNS * DURATION_STEP_Y;
+    const bool selected = i == c.selected;
+    roundedBox(x, y, DURATION_W, DURATION_H, 6, selected ? UP_DIM : mix(TILE, INACTIVE, 0.2f));
+    text(String(c.minutes[i]), x + DURATION_W / 2, y + 24, fontLarge, selected ? UP : TEXT,
+         textdatum_t::baseline_center);
+  }
+  showTile(0, 1);
+}
+
 String formatUptime(int minutes) {
   char text[16];
   if (minutes < 24 * 60) snprintf(text, sizeof(text), "%d h %02d", minutes / 60, minutes % 60);
@@ -513,10 +578,20 @@ void dashboardBegin(CydDisplay& display) {
 
 bool dashboardIsStopwatchAt(int y) { return y < GAP + TILE_H + GAP; }
 
+int dashboardCountdownAt(const Countdown& c, int x, int y) {
+  if (dashboardIsStopwatchAt(y)) return TAP_TIME;
+  x -= GAP + DURATION_X;
+  y -= GAP + TILE_H + GAP + DURATION_Y;
+  if (x < 0 || y < 0 || x >= DURATION_COLUMNS * DURATION_STEP_X) return TAP_NOTHING;
+  const int index = y / DURATION_STEP_Y * DURATION_COLUMNS + x / DURATION_STEP_X;
+  return index < c.durationCount ? index : TAP_NOTHING;
+}
+
 void dashboardAnimate(const Status& s, Page page) {
   if (page == Page::Media && s.media.available && scrollWidth > titleWidth(s.cover) && millis() - scrollStart > SCROLL_PAUSE_MS)
     drawTitle(s.media, s.cover);
   if (page == Page::Stopwatch && s.timer.elapsed() / 100 != shownTenths) drawTimer(s.timer);
+  if (page == Page::Countdown && countdownView(s.countdown) != shownCountdown) drawCountdown(s.countdown);
 }
 
 void dashboardDraw(const Status& s, Page page) {
@@ -546,6 +621,11 @@ void dashboardDraw(const Status& s, Page page) {
   if (page == Page::Stopwatch) {
     drawTimer(s.timer);
     drawRuns(s.timer);
+    return;
+  }
+  if (page == Page::Countdown) {
+    drawCountdown(s.countdown);
+    drawDurations(s.countdown);
     return;
   }
   lcd->fillRect(GAP + TILE_W, GAP, GAP, TILE_H, lcd->color888(BACKGROUND.r, BACKGROUND.g, BACKGROUND.b));

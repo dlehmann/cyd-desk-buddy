@@ -10,9 +10,13 @@ constexpr uint32_t BAUD = 921600;
 constexpr char GREETING[] = "cyd-pc-status 1";  // Lets the PC recognise this device.
 constexpr uint32_t LOST_MS = 5 * 1000;          // No data: show a message.
 constexpr uint32_t FRAME_MS = 25;                // Animation while waiting.
-constexpr uint32_t SCROLL_FRAME_MS = 50;         // Long titles and the stopwatch.
+constexpr uint32_t SCROLL_FRAME_MS = 50;         // Long titles, the stopwatch and the timer.
 constexpr uint32_t PROCESSES_MS = 2000;         // Interval of the process list.
 constexpr uint32_t SLEEP_MS = 60 * 1000;        // Still nothing: switch the backlight off.
+
+constexpr int SPEAKER_PIN = 26;                 // Amplifier of the speaker connector
+constexpr const char* PAGE_NAMES[PAGE_COUNT] = {"hardware", "processes", "gpu", "network",
+                                                "media", "stopwatch", "countdown", "calendar"};
 
 enum class Screen { Waiting, Dashboard, Asleep };
 
@@ -43,9 +47,44 @@ void requestProcesses() {
   lastRequest = millis();
 }
 
+// The PC needs to know what its shortcut controls.
+void reportPage() { Serial.printf("page %s\n", PAGE_NAMES[(int)page]); }
+
+void showPage(Page newPage) {
+  page = newPage;
+  reportPage();
+  if (screen == Screen::Dashboard) dashboardDraw(status, page);
+}
+
+// Sounds when the time runs out, even if the PC is suspended by then.
+void updateAlarm() {
+  constexpr int32_t SLOT_MS = 125;
+  static bool counting = false, ringing = false;
+  static int32_t lastSlot = -1;
+  const Countdown& c = status.countdown;
+  if (!c.expired()) {
+    counting = c.running;
+    ringing = false;
+    return;
+  }
+  if (counting) {  // Not if it was already over when the PC reported it.
+    counting = false;
+    ringing = true;
+    lastSlot = -1;
+    showPage(Page::Countdown);
+  }
+  const int32_t since = -c.left(), slot = since / SLOT_MS;
+  if (since >= ALARM_MS) ringing = false;
+  if (!ringing || slot == lastSlot) return;
+  lastSlot = slot;
+  // Three short beeps per second.
+  if (slot % 8 < 6 && slot % 2 == 0) tone(SPEAKER_PIN, 2400, 90);
+}
+
 void switchPage(int step) {
   if (screen != Screen::Dashboard) return;
   page = (Page)(((int)page + step + PAGE_COUNT) % PAGE_COUNT);
+  reportPage();
   if (showsProcesses()) {
     // Outdated
     status.cpuPrograms.count = status.ramPrograms.count = status.gpuPrograms.count = status.vramPrograms.count = 0;
@@ -54,11 +93,17 @@ void switchPage(int step) {
   dashboardDraw(status, page);
 }
 
-// Taps switch the page, except on the time of the stopwatch.
+// Taps switch the page, except on the time of the stopwatch and on the page of the timer.
 void handleTap(int x, int y) {
   if (screen != Screen::Dashboard) return;
   if (page == Page::Stopwatch && dashboardIsStopwatchAt(y)) {
     Serial.println("timer toggle");  // The PC answers with the new state.
+    return;
+  }
+  if (page == Page::Countdown) {
+    const int hit = dashboardCountdownAt(status.countdown, x, y);
+    if (hit == TAP_TIME) Serial.println("countdown toggle");
+    else if (hit != TAP_NOTHING) Serial.printf("countdown start %d\n", hit);
     return;
   }
   switchPage(1);
@@ -111,8 +156,15 @@ void handleLine(const char* line) {
     return;
   }
   if (!strcmp(line, "show stopwatch")) {
-    page = Page::Stopwatch;
-    if (screen == Screen::Dashboard) dashboardDraw(status, page);
+    showPage(Page::Stopwatch);
+    return;
+  }
+  if (!strcmp(line, "show countdown")) {
+    if (page != Page::Countdown) showPage(Page::Countdown);
+    return;
+  }
+  if (!strcmp(line, "page?")) {
+    reportPage();
     return;
   }
   if (!strncmp(line, "cover", 5)) {
@@ -125,6 +177,7 @@ void handleLine(const char* line) {
   if (update != Update::Values) {
     const Page changed = update == Update::Media ? Page::Media
                          : update == Update::Timer ? Page::Stopwatch
+                         : update == Update::Countdown ? Page::Countdown
                          : update == Update::Programs ? Page::Processes
                          : update == Update::GpuPrograms ? Page::GpuProcesses : Page::Calendar;
     if (screen == Screen::Dashboard && page == changed) dashboardDraw(status, page);
@@ -154,6 +207,8 @@ void setup() {
     pinMode(pin, OUTPUT);
     digitalWrite(pin, HIGH);
   }
+  pinMode(SPEAKER_PIN, OUTPUT);  // Silent
+  digitalWrite(SPEAKER_PIN, LOW);
   dashboardBegin(lcd);
   showWaiting();
   Serial.println();
@@ -181,6 +236,7 @@ void loop() {
       }
     }
   }
+  updateAlarm();
   int32_t x, y;
   if (tapped(x, y)) handleTap(x, y);
   const uint32_t silence = millis() - lastData;

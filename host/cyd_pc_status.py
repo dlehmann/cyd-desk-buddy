@@ -5,7 +5,7 @@ Linux only, no dependencies beyond the Python standard library. GPU values need 
 NVIDIA card with the proprietary driver.
 
 SIGUSR1 shows the next page of the display, SIGUSR2 the previous one.
-SIGRTMIN+1 starts and stops the stopwatch.
+SIGRTMIN+1 starts and stops the stopwatch, or the timer while its page is shown.
 """
 import argparse
 import base64
@@ -487,6 +487,7 @@ class GpuProcesses:
 class Stopwatch:
     """Measures times and remembers the last ones, also while the program is not running."""
 
+    PAGE = b"stopwatch"
     RUNS = 4  # As many as the display shows
 
     def __init__(self):
@@ -526,6 +527,9 @@ class Stopwatch:
         except OSError as e:
             print(f"{self.path}: {e}", file=sys.stderr, flush=True)
 
+    def message(self):
+        return to_json({"timer": self.sample()})
+
     def sample(self):
         """Returns [running, time, average, [[time, end as HH:MM], ...]], times in milliseconds."""
         if self.start is not None:
@@ -535,6 +539,94 @@ class Stopwatch:
         average = sum(duration for _, duration in self.runs) / len(self.runs) if self.runs else 0
         return [self.start is not None, int(current * 1000), int(average * 1000),
                 [[int(duration * 1000), time.strftime("%H:%M", time.localtime(end))] for end, duration in self.runs]]
+
+
+class Countdown:
+    """Timer with fixed durations. The display counts down and sounds the alarm on its own."""
+
+    PAGE = b"countdown"
+    MINUTES = [1, 2, 3, 5, 10, 15, 30, 60]  # The display has room for 8
+    CHOOSING = 2.5   # Seconds after the start in which another press selects the next duration
+    FORGET = 3600    # Seconds after which an alarm that nobody confirmed is dropped at the next start
+
+    def __init__(self):
+        state = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state"
+        self.path = Path(state) / "cyd-pc-status" / "countdown.json"
+        self.minutes = 3
+        self.end = None      # Time of the alarm while running
+        self.left = None     # Seconds left while paused
+        self.started = None  # Time of the start while the duration can still be changed
+        try:
+            data = json.loads(self.path.read_text())
+            if data["minutes"] in self.MINUTES:
+                self.minutes = data["minutes"]
+                self.end = float(data["end"]) if data["end"] else None
+                self.left = float(data["left"]) if data["left"] else None
+            if self.end is not None and time.time() > self.end + self.FORGET:
+                self.end = None
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, LookupError, TypeError) as e:
+            print(f"{self.path}: {e}", file=sys.stderr, flush=True)
+
+    def choosing(self, now):
+        """Seconds left to select another duration."""
+        if self.started is None or not 0 <= now - self.started < self.CHOOSING:
+            return 0.0
+        return self.CHOOSING - (now - self.started)
+
+    def toggle(self, now):
+        """Starts, selects the next duration, pauses, continues or confirms the alarm. Returns True if running."""
+        if self.end is not None and now >= self.end:
+            self.reset()
+        elif self.end is not None and self.choosing(now):
+            following = (self.MINUTES.index(self.minutes) + 1) % len(self.MINUTES)
+            self.begin(self.MINUTES[following], now)
+        elif self.end is not None:
+            self.left, self.end = self.end - now, None
+            self._save()
+        elif self.left is not None:
+            self.end, self.left, self.started = now + self.left, None, None
+            self._save()
+        else:
+            self.begin(self.minutes, now)
+        return self.end is not None
+
+    def begin(self, minutes, now, choosing=True):
+        self.minutes = minutes
+        self.end, self.left = now + minutes * 60, None
+        self.started = now if choosing else None
+        self._save()
+
+    def reset(self):
+        """Back to the full duration."""
+        self.end = self.left = self.started = None
+        self._save()
+
+    def _save(self):
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            new = self.path.with_suffix(".tmp")
+            new.write_text(json.dumps({"minutes": self.minutes, "end": self.end, "left": self.left}))
+            new.replace(self.path)
+        except OSError as e:
+            print(f"{self.path}: {e}", file=sys.stderr, flush=True)
+
+    def message(self):
+        return to_json({"countdown": self.sample(time.time())})
+
+    def sample(self, now):
+        """Returns [running, time left, time left to select, selected index, end as HH:MM, durations in minutes].
+
+        Times are in milliseconds. The time left is negative after the alarm.
+        """
+        if self.end is not None:
+            left = self.end - now
+        else:
+            left = self.minutes * 60 if self.left is None else self.left
+        end = time.strftime("%H:%M", time.localtime(self.end)) if self.end is not None else ""
+        return [self.end is not None, int(left * 1000), int(self.choosing(now) * 1000),
+                self.MINUTES.index(self.minutes), end, self.MINUTES]
 
 
 def clock():
@@ -569,6 +661,7 @@ class Display:
             self.close()
             raise
         self.pending = b""
+        self.page = b""  # Shown page, reported by the display
 
     def _greet(self):
         """Makes sure that this is our display and not some other device with the same USB chip."""
@@ -674,6 +767,7 @@ class KdeKey:
 
     def __init__(self):
         self.pressed = None         # Time at which the key went down
+        self.target = None          # What the pressed key controls
         self.reports_release = False
         self.monitor, self.buffer = None, b""
         self._listen()
@@ -682,7 +776,7 @@ class KdeKey:
         def call(method, *args):
             return subprocess.run(["busctl", "--user", "--json=short", "call", "org.kde.kglobalaccel", "/kglobalaccel",
                                    "org.kde.KGlobalAccel", method, *args], capture_output=True, timeout=5, check=True)
-        action = ["4", self.COMPONENT, self.ACTION, "CYD PC status", "Stopwatch: press to start or stop, hold to reset"]
+        action = ["4", self.COMPONENT, self.ACTION, "CYD PC status", "Stopwatch and timer: press to start or stop, hold to reset"]
         try:
             call("doRegister", "as", *action)
             # Flag 2 = active. A key that was changed in the system settings is kept.
@@ -725,36 +819,45 @@ class KdeKey:
         return max(0.0, self.pressed + self.HOLD - time.monotonic())
 
 
-def handle_key(display, stopwatch, key):
+def handle_key(display, stopwatch, countdown, key):
     for event in key.fetch():
         if event == "Pressed" and key.pressed is None:
-            key.pressed = time.monotonic()
-            toggle_stopwatch(display, stopwatch, time.time())
+            press_key(display, stopwatch, countdown, key)
         elif event == "Released" or not key.reports_release:
             held = key.pressed is not None and time.monotonic() - key.pressed >= key.HOLD
             key.reports_release |= event == "Released"
             key.pressed = None
             if event == "Pressed":  # The release of the previous press was not reported.
-                key.pressed = time.monotonic()
-                toggle_stopwatch(display, stopwatch, time.time())
+                press_key(display, stopwatch, countdown, key)
             elif held:
-                reset_stopwatch(display, stopwatch)
+                reset(display, key.target)
 
 
-def reset_stopwatch(display, stopwatch):
-    stopwatch.reset()
+def press_key(display, stopwatch, countdown, key):
+    key.pressed = time.monotonic()
+    key.target = shortcut_target(display, stopwatch, countdown)
+    toggle(display, key.target, time.time())
+
+
+def shortcut_target(display, stopwatch, countdown):
+    """The shortcut belongs to the timer while its page is shown, otherwise to the stopwatch."""
+    return countdown if display and display.page == countdown.PAGE else stopwatch
+
+
+def reset(display, target):
+    target.reset()
     if display:
-        display.send(to_json({"timer": stopwatch.sample()}))
+        display.send(target.message())
 
 
-def toggle_stopwatch(display, stopwatch, now):
-    if stopwatch.toggle(now) and display:
-        display.send(b"show stopwatch")
+def toggle(display, target, now):
+    if target.toggle(now) and display:
+        display.send(b"show " + target.PAGE)
     if display:
-        display.send(to_json({"timer": stopwatch.sample()}))
+        display.send(target.message())
 
 
-def handle_requests(display, cover, processes, gpu_processes, stopwatch, signals, key, seconds):
+def handle_requests(display, cover, processes, gpu_processes, stopwatch, countdown, signals, key, seconds):
     """Waits and meanwhile reacts to signals and to touches on the display."""
     end = time.monotonic() + seconds
     while (left := end - time.monotonic()) > 0:
@@ -765,20 +868,29 @@ def handle_requests(display, cover, processes, gpu_processes, stopwatch, signals
                 left = min(left, hold)
         ready = select.select(sources, [], [], left)[0]
         if key in ready:
-            handle_key(display, stopwatch, key)
+            handle_key(display, stopwatch, countdown, key)
         if key and key.time_left() == 0:
             key.pressed = None
-            reset_stopwatch(display, stopwatch)
+            reset(display, key.target)
         if signals in ready:
             for number, now in signals.fetch():
                 if number == STOPWATCH_SIGNAL:
-                    toggle_stopwatch(display, stopwatch, now)
+                    toggle(display, shortcut_target(display, stopwatch, countdown), now)
                 elif display:
                     display.send(PAGE_COMMANDS[number])
         if display and display.fd in ready:
             for line in display.receive():
                 if line == b"timer toggle":
-                    toggle_stopwatch(display, stopwatch, time.time())
+                    toggle(display, stopwatch, time.time())
+                elif line == b"countdown toggle":
+                    toggle(display, countdown, time.time())
+                elif line.startswith(b"countdown start "):
+                    index = line.rpartition(b" ")[2]
+                    if index.isdigit() and int(index) < len(countdown.MINUTES):
+                        countdown.begin(countdown.MINUTES[int(index)], time.time(), choosing=False)
+                        display.send(countdown.message())
+                elif line.startswith(b"page "):
+                    display.page = line[len(b"page "):]
                 elif line == b"processes":  # Repeated by the display while it shows them.
                     display.send(to_json({"processes": processes.sample()}))
                 elif line == b"gpu processes":
@@ -786,7 +898,9 @@ def handle_requests(display, cover, processes, gpu_processes, stopwatch, signals
                 elif line == GREETING:  # The display was restarted.
                     cover.resend()
                     display.send(to_json({"clock": clock()}))
-                    display.send(to_json({"timer": stopwatch.sample()}))
+                    display.send(stopwatch.message())
+                    display.send(countdown.message())
+                    display.send(b"page?")
 
 
 def to_json(values):
@@ -809,7 +923,7 @@ def main():
     p.add_argument("--exit-on-unplug", action="store_true",
                    help="exit instead of waiting when no display is connected")
     p.add_argument("--kde-stopwatch-key", action="store_true",
-                   help="use Ctrl + Volume Mute in KDE Plasma for the stopwatch, holding it resets")
+                   help="use Ctrl + Volume Mute in KDE Plasma for the stopwatch and the timer, holding it resets")
     p.add_argument("--print", action="store_true", help="print the values instead of sending them")
     args = p.parse_args()
     signals = Signals()
@@ -818,7 +932,7 @@ def main():
         p.error("the display has room for two disks")
 
     cpu, gpu, network = Cpu(), NvidiaGpu(), Network()
-    media, processes, stopwatch = Media(), Processes(), Stopwatch()
+    media, processes, stopwatch, countdown = Media(), Processes(), Stopwatch(), Countdown()
     gpu_processes, cover = GpuProcesses(gpu, processes), Cover()
     network.sample()
     disks = [Disk(*d) for d in args.disk or [("System", "/")]]
@@ -835,7 +949,7 @@ def main():
                 cpu.sample()  # Start a new measuring interval.
                 network.sample()
             try:
-                handle_requests(display, cover, processes, gpu_processes, stopwatch, signals, key, 1)
+                handle_requests(display, cover, processes, gpu_processes, stopwatch, countdown, signals, key, 1)
             except (OSError, termios.error):
                 pass  # Sending the values fails as well and handles it.
             line = to_json({"cpu": cpu.sample(), "gpu": gpu.sample(), "ram": ram(),
@@ -855,7 +969,9 @@ def main():
                     shown_clock = clock()
                     display.send(to_json({"clock": shown_clock}))
                 if fresh:
-                    display.send(to_json({"timer": stopwatch.sample()}))
+                    display.send(stopwatch.message())
+                    display.send(countdown.message())
+                    display.send(b"page?")
                     fresh = False
             except (OSError, termios.error) as e:
                 print(f"connection lost: {e}", file=sys.stderr, flush=True)

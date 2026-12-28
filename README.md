@@ -4,7 +4,8 @@ Shows the CPU, GPU, RAM and disk usage of a Linux PC on a "Cheap Yellow Display"
 (ESP32-2432S028R, 320x240), with temperatures and load curves of the last minute. A second page lists
 the programs that use the most CPU and RAM, a third one does the same for the GPU and its memory. The
 others show download, upload and the local IP address, the playing media with its remaining time, a stopwatch,
-and the time with a calendar and the uptime. Tap the display to switch pages; on the stopwatch tap the lower half.
+a timer, and the time with a calendar and the uptime. Tap the display to switch pages; on the stopwatch tap the lower
+half. The page of the timer uses all taps itself, so leave it with the keyboard shortcuts.
 
 ![First page with example values](docs/screenshot.png)
 ![Process page with example values](docs/screenshot-processes.png)
@@ -12,6 +13,7 @@ and the time with a calendar and the uptime. Tap the display to switch pages; on
 ![Network page with example values](docs/screenshot-network.png)
 ![Media page with example values](docs/screenshot-media.png)
 ![Stopwatch with example values](docs/screenshot-stopwatch.png)
+![Timer with example values](docs/screenshot-timer.png)
 ![Calendar with example values](docs/screenshot-calendar.png)
 
 The display is connected by USB. A small Python program on the PC measures the values once per second
@@ -46,7 +48,7 @@ host/cyd_pc_status.py --disk System=/ --disk Data=/mnt/data
 | `--brightness PERCENT` | Backlight, default 100 |
 | `--port PATH` | Serial port, if the display is not found automatically |
 | `--exit-on-unplug` | Exit instead of waiting when no display is connected |
-| `--kde-stopwatch-key` | Use Ctrl + Volume Mute in KDE Plasma for the stopwatch |
+| `--kde-stopwatch-key` | Use Ctrl + Volume Mute in KDE Plasma for the stopwatch and the timer |
 | `--print` | Print the values instead of sending them |
 
 Your user needs access to the serial port (group `uucp` on Arch, `dialout` on Debian).
@@ -54,15 +56,15 @@ Your user needs access to the serial port (group `uucp` on Arch, `dialout` on De
 ### Keyboard shortcuts
 
 The program switches to the next page on `SIGUSR1` and to the previous one on `SIGUSR2`. `SIGRTMIN+1` starts
-and stops the stopwatch. On KDE Plasma 6, this sets up Ctrl + Volume Up and Ctrl + Volume Down
+and stops the stopwatch, or the timer while its page is shown. On KDE Plasma 6, this sets up Ctrl + Volume Up and Ctrl + Volume Down
 for the service described below:
 
 ```bash
 host/install_kde_shortcuts.sh
 ```
 
-Ctrl + Volume Mute for the stopwatch needs no setup: the option `--kde-stopwatch-key` registers it. A short press starts or stops, holding it for 0.8 seconds resets
-and deletes the runs. The keyboard has to report how
+Ctrl + Volume Mute for the stopwatch and the timer needs no setup: the option `--kde-stopwatch-key` registers it. A short press starts or stops, holding it for 0.8 seconds resets
+the timer, or the stopwatch and deletes its runs. The keyboard has to report how
 long the key is held; some send only a short pulse.
 
 They can be changed or removed in the system settings under "Shortcuts". In other desktops, bind these commands:
@@ -159,6 +161,12 @@ blender --background --factory-startup --python case/render_case.py  # Pictures 
   shortcut resets it to zero and deletes all stored runs. It keeps
   running while other pages are shown or the display is unplugged. The last 4 runs and their average are
   shown and stored in `~/.local/state/cyd-pc-status/stopwatch.json`.
+- The timer has fixed durations of 1, 2, 3, 5, 10, 15, 30 and 60 minutes. While its page is shown, the shortcut or a
+  tap on the time starts it with the last duration. Pressing again within 2.5 seconds selects the next duration,
+  later it pauses and continues. Holding the shortcut resets it. A tap on a duration starts it directly.
+- When the time is up, the display opens the page of the timer, beeps and blinks for 5 seconds, and then shows how long
+  ago that was until it is confirmed with the shortcut or a tap. The sound needs a small speaker at the speaker
+  connector of the board. The timer is stored in `~/.local/state/cyd-pc-status/countdown.json`.
 - The calendar starts the week on Monday and shows ISO week numbers. The uptime includes the time in suspend.
 - `--` means that the PC does not provide the value.
 
@@ -243,8 +251,18 @@ they ended. Durations are in milliseconds:
 {"timer":[false,6020,1265500,[[6020,"21:28"],[754300,"21:12"]]]}
 ```
 
-The lines `next` and `prev` switch the page, `show stopwatch` opens the stopwatch. The display sends
-`timer toggle` when its time is tapped.
+The timer is sent when it changes: running, time left, time left to select another duration, index of the selected
+duration, time of day at which it ends, and the durations in minutes. The other times are in milliseconds. The time
+left is negative after the alarm. The display counts down and sounds the alarm on its own:
+
+```json
+{"countdown":[true,180000,2500,2,"21:31",[1,2,3,5,10,15,30,60]]}
+```
+
+The lines `next` and `prev` switch the page, `show stopwatch` and `show countdown` open the stopwatch and the timer.
+The display sends `timer toggle` or `countdown toggle` when the time on these pages is tapped, and
+`countdown start INDEX` for a tap on a duration. It reports the shown page, for example `page countdown`, when it
+changes and as the answer to `page?`.
 
 The display answers `?` with `cyd-pc-status 1`. The PC program sends data only after this answer, because
 many other boards use the same USB chip.

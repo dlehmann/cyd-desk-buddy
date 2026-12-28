@@ -81,6 +81,20 @@ Update Status::parse(const char* line) {
     }
     return Update::Timer;
   }
+  if (JsonArray c = doc["countdown"]; !c.isNull()) {
+    countdown.running = c[0] | false;
+    countdown.base = c[1] | 0;
+    countdown.received = millis();
+    countdown.choosingFor = c[2] | 0u;
+    countdown.end = c[4] | "";
+    countdown.durationCount = 0;
+    for (JsonVariant minutes : c[5].as<JsonArray>()) {
+      if (countdown.durationCount == MAX_DURATIONS) break;
+      countdown.minutes[countdown.durationCount++] = minutes | 1;
+    }
+    countdown.selected = constrain(c[3] | 0, 0, max(0, countdown.durationCount - 1));
+    return Update::Countdown;
+  }
   if (JsonArray p = doc["processes"]; !p.isNull()) {
     parsePrograms(p[0], cpuPrograms);
     parsePrograms(p[1], ramPrograms);
