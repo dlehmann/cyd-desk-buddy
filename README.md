@@ -5,7 +5,8 @@ Shows the CPU, GPU, RAM and disk usage of a Linux PC on a "Cheap Yellow Display"
 the programs that use the most CPU and RAM, a third one does the same for the GPU and its memory. The
 others show download, upload and the local IP address, the playing media with its remaining time, a stopwatch,
 a timer, and the time with a calendar and the uptime. Tap the display to switch pages; on the stopwatch tap the lower
-half. The page of the timer uses all taps itself, so leave it with the keyboard shortcuts.
+half. The page of the timer uses all taps itself, so leave it with the keyboard shortcuts. The display remembers the
+shown page across restarts.
 
 ![First page with example values](docs/screenshot.png)
 ![Process page with example values](docs/screenshot-processes.png)

@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <Preferences.h>
 
 #include "dashboard.h"
 #include "display.h"
@@ -14,6 +15,8 @@ constexpr uint32_t SCROLL_FRAME_MS = 50;         // Long titles, the stopwatch a
 constexpr uint32_t PROCESSES_MS = 2000;         // Interval of the process list.
 constexpr uint32_t SLEEP_MS = 60 * 1000;        // Still nothing: switch the backlight off.
 
+constexpr uint32_t SAVE_PAGE_MS = 2000;         // Paging through writes to the flash only once.
+
 constexpr int SPEAKER_PIN = 26;                 // Amplifier of the speaker connector
 constexpr const char* PAGE_NAMES[PAGE_COUNT] = {"hardware", "processes", "gpu", "network",
                                                 "media", "stopwatch", "countdown", "calendar"};
@@ -23,7 +26,9 @@ enum class Screen { Waiting, Dashboard, Asleep };
 CydDisplay lcd;
 Status status;
 Screen screen = Screen::Waiting;
+Preferences preferences;
 Page page = Page::Hardware;
+Page savedPage = Page::Hardware;
 uint32_t lastData = 0;
 uint32_t waitingSince = 0;
 uint32_t lastRequest = 0;
@@ -49,6 +54,27 @@ void requestProcesses() {
 
 // The PC needs to know what its shortcut controls.
 void reportPage() { Serial.printf("page %s\n", PAGE_NAMES[(int)page]); }
+
+// Stored by name, so that it stays valid when pages are added or moved.
+void loadPage() {
+  preferences.begin("cyd", false);
+  const String name = preferences.isKey("page") ? preferences.getString("page") : String();
+  for (int i = 0; i < PAGE_COUNT; i++)
+    if (name == PAGE_NAMES[i]) page = savedPage = (Page)i;
+}
+
+// Saves the page once it has been shown for a moment.
+void savePage() {
+  static Page lastPage = page;
+  static uint32_t changed = 0;
+  if (page != lastPage) {
+    lastPage = page;
+    changed = millis();
+  }
+  if (page == savedPage || millis() - changed < SAVE_PAGE_MS) return;
+  savedPage = page;  // Even if it fails, to not retry in every loop.
+  preferences.putString("page", PAGE_NAMES[(int)page]);
+}
 
 void showPage(Page newPage) {
   page = newPage;
@@ -210,6 +236,7 @@ void setup() {
   pinMode(SPEAKER_PIN, OUTPUT);  // Silent
   digitalWrite(SPEAKER_PIN, LOW);
   dashboardBegin(lcd);
+  loadPage();
   showWaiting();
   Serial.println();
   Serial.println(GREETING);
@@ -239,6 +266,7 @@ void loop() {
   updateAlarm();
   int32_t x, y;
   if (tapped(x, y)) handleTap(x, y);
+  savePage();
   const uint32_t silence = millis() - lastData;
   if (screen == Screen::Dashboard && silence > LOST_MS) showWaiting();
   if (screen == Screen::Waiting && silence > SLEEP_MS) {
